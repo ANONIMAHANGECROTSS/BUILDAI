@@ -16,3 +16,6 @@ download/
 upload/
 scripts/
 db/
+.env
+dev.log
+npm-install.log
