@@ -19,3 +19,5 @@ db/
 .env
 dev.log
 npm-install.log
+
+dev.log

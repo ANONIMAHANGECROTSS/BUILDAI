@@ -120,3 +120,71 @@ export async function checkpointHistory(): Promise<CheckpointHistoryRow[]> {
   }
   return (data as CheckpointRow[]) ?? [];
 }
+
+// ---------------------------------------------------------------------------
+// RPC ENGINE TRAINING SERVER-SIDE (v2) — training berjalan di Supabase,
+// browser hanya membaca status & mengirim perintah.
+// ---------------------------------------------------------------------------
+
+export interface TrainStatus {
+  running: boolean;
+  epoch: number;
+  step: number;
+  loss: number | null;
+  val: number | null;
+  lr: number;
+  ex_per_sec: number;
+  active_ms: number;
+  progress: number;
+  params: number | null;
+  vocab_size: number | null;
+  train_n: number | null;
+  val_n: number | null;
+  corpus_chars: number | null;
+  updated_at: string;
+}
+
+export interface TrainLogEntry {
+  id: number;
+  at_ms: number;
+  text: string;
+}
+
+export interface TrainSnapshot {
+  weights: Snapshot | null;
+  epoch: number;
+  step: number;
+  loss: number | null;
+  val_loss: number | null;
+  vocab: string;
+  created_at: string;
+}
+
+async function rpc<T>(name: string, args?: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.rpc(name, args ?? {});
+  if (error) {
+    if (isMissing(error)) throw notReady(error, `RPC ${name}`);
+    throw new Error(error.message ?? "Supabase error");
+  }
+  return data as T;
+}
+
+export function trainStatus(): Promise<TrainStatus> {
+  return rpc<TrainStatus>("fn_train_status");
+}
+
+export function trainLogs(afterId: number): Promise<TrainLogEntry[]> {
+  return rpc<TrainLogEntry[]>("fn_train_logs", { p_after: afterId });
+}
+
+export function trainToggle(run: boolean): Promise<{ ok: boolean; running: boolean }> {
+  return rpc<{ ok: boolean; running: boolean }>("fn_train_toggle", { p_run: run });
+}
+
+export function trainReset(): Promise<{ ok: boolean }> {
+  return rpc<{ ok: boolean }>("fn_train_reset");
+}
+
+export function trainSnapshot(): Promise<TrainSnapshot> {
+  return rpc<TrainSnapshot>("fn_train_snapshot");
+}

@@ -1,7 +1,8 @@
 "use client";
 
-// Provider training VoidAlpha — menghubungkan Trainer (worker backprop)
-// ke seluruh view: stats, log, status on/off, snapshot untuk save.
+// Provider training VoidAlpha v2 — training ASLI berjalan di server Supabase.
+// Browser hanya polling status + log dari database tiap 3 detik dan
+// mengirim perintah toggle/reset. Tutup web / pindah device: training lanjut.
 
 import {
   createContext,
@@ -12,19 +13,33 @@ import {
   useRef,
   useState,
 } from "react";
-import { Trainer, type TrainStats, type LogLine, type SnapshotResult } from "@/lib/trainer";
+import {
+  trainStatus,
+  trainLogs,
+  trainToggle,
+  trainReset,
+  SupabaseNotReadyError,
+  type TrainStatus,
+  type TrainLogEntry,
+} from "@/lib/supabase";
+
+export type { TrainStatus, TrainLogEntry };
+
+export interface LogLine {
+  id: number;
+  at: number; // ms aktif server
+  text: string;
+}
 
 interface TrainingCtxValue {
-  stats: TrainStats | null;
+  stats: TrainStatus | null;
   logs: LogLine[];
   running: boolean;
-  ready: boolean;
-  fallbackMode: boolean;
+  ready: boolean; // engine server terpasang (SQL sudah dijalankan)
   lossHistory: number[];
   pause: () => void;
   resume: () => void;
   reset: () => void;
-  getSnapshot: () => Promise<SnapshotResult | null>;
 }
 
 const TrainingCtx = createContext<TrainingCtxValue | null>(null);
@@ -37,78 +52,99 @@ export function useTraining(): TrainingCtxValue {
 
 const MAX_LOGS = 400;
 const MAX_LOSS_HISTORY = 90;
+const POLL_MS = 3000;
 
 export function TrainingProvider({ children }: { children: React.ReactNode }) {
-  const [stats, setStats] = useState<TrainStats | null>(null);
+  const [stats, setStats] = useState<TrainStatus | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [running, setRunning] = useState(false);
   const [ready, setReady] = useState(false);
-  const [fallbackMode, setFallbackMode] = useState(false);
   const [lossHistory, setLossHistory] = useState<number[]>([]);
-  const trainerRef = useRef<Trainer | null>(null);
+  const lastLogId = useRef(0);
 
+  // ---- polling loop: status + log baru dari server ----
   useEffect(() => {
-    const t = new Trainer();
-    trainerRef.current = t;
+    let alive = true;
+    let busy = false;
 
-    t.onStats = (s) => {
-      setStats(s);
-      setReady(true);
-      if (s.loss != null) {
-        setLossHistory((h) => {
-          const n = [...h, s.loss as number];
-          return n.length > MAX_LOSS_HISTORY ? n.slice(-MAX_LOSS_HISTORY) : n;
+    const poll = async () => {
+      if (!alive || busy) return;
+      busy = true;
+      try {
+        const s = await trainStatus();
+        if (!alive) return;
+        setStats(s);
+        setRunning(s.running);
+        setReady(true);
+        if (s.loss != null) {
+          setLossHistory((h) => {
+            const n = [...h, s.loss as number];
+            return n.length > MAX_LOSS_HISTORY ? n.slice(-MAX_LOSS_HISTORY) : n;
+          });
+        }
+        const rows = await trainLogs(lastLogId.current);
+        if (!alive || !rows || rows.length === 0) return;
+        lastLogId.current = rows[rows.length - 1].id;
+        setLogs((prev) => {
+          const seen = new Set(prev.map((l) => l.id));
+          const fresh = rows
+            .filter((r) => !seen.has(r.id))
+            .map((r) => ({ id: r.id, at: r.at_ms, text: r.text }));
+          const n = [...prev, ...fresh];
+          return n.length > MAX_LOGS ? n.slice(-MAX_LOGS) : n;
         });
+      } catch (e) {
+        if (alive && !(e instanceof SupabaseNotReadyError)) {
+          // network glitch — biarkan polling lanjut di tick berikutnya
+        }
+      } finally {
+        busy = false;
       }
     };
-    t.onLog = (l) => {
-      setLogs((prev) => {
-        const n = [...prev, l];
-        return n.length > MAX_LOGS ? n.slice(-MAX_LOGS) : n;
-      });
-    };
-    t.onState = (r) => setRunning(r);
 
-    const iv = setInterval(() => setFallbackMode(t.isFallback), 1500);
-    t.start();
-
+    void poll();
+    const iv = setInterval(poll, POLL_MS);
     return () => {
+      alive = false;
       clearInterval(iv);
-      t.dispose();
     };
   }, []);
 
-  const pause = useCallback(() => trainerRef.current?.pause(), []);
-  const resume = useCallback(() => trainerRef.current?.resume(), []);
-
-  const reset = useCallback(() => {
-    setLogs([]);
-    setLossHistory([]);
-    setStats(null);
-    trainerRef.current?.reset();
+  const resume = useCallback(async () => {
+    try {
+      await trainToggle(true);
+      setRunning(true);
+      setReady(true);
+    } catch {
+      /* error ditangani lewat polling berikutnya */
+    }
   }, []);
 
-  const getSnapshot = useCallback(async () => {
-    const t = trainerRef.current;
-    if (!t) return null;
-    const r = await t.getSnapshot();
-    return r ?? null;
+  const pause = useCallback(async () => {
+    try {
+      await trainToggle(false);
+      setRunning(false);
+      setReady(true);
+    } catch {
+      /* error ditangani lewat polling berikutnya */
+    }
+  }, []);
+
+  const reset = useCallback(async () => {
+    try {
+      await trainReset();
+      setLogs([]);
+      setLossHistory([]);
+      setStats(null);
+      lastLogId.current = 0;
+    } catch {
+      /* error ditangkap lewat polling berikutnya */
+    }
   }, []);
 
   const value = useMemo<TrainingCtxValue>(
-    () => ({
-      stats,
-      logs,
-      running,
-      ready,
-      fallbackMode,
-      lossHistory,
-      pause,
-      resume,
-      reset,
-      getSnapshot,
-    }),
-    [stats, logs, running, ready, fallbackMode, lossHistory, pause, resume, reset, getSnapshot]
+    () => ({ stats, logs, running, ready, lossHistory, pause, resume, reset }),
+    [stats, logs, running, ready, lossHistory, pause, resume, reset]
   );
 
   return <TrainingCtx.Provider value={value}>{children}</TrainingCtx.Provider>;

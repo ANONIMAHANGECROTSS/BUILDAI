@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 html,
@@ -10,8 +10,8 @@ body {
 }
 
 body {
-  background: #f2f2f7;
-  color: #1c1c1e;
+  background: #101014;
+  color: #f2f2f7;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
     Roboto, Inter, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -141,5 +141,5 @@ input {
 }
 
 .hairline {
-  border: 1px solid rgba(0, 0, 0, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
