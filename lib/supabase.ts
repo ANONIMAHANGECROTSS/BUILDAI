@@ -3,8 +3,7 @@
 // Klien Supabase + helper database (login RPC, checkpoint).
 
 import { createClient } from "@supabase/supabase-js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config";
-import type { Snapshot } from "./engine";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./config";import type { Snapshot } from "./engine";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -187,4 +186,22 @@ export function trainReset(): Promise<{ ok: boolean }> {
 
 export function trainSnapshot(): Promise<TrainSnapshot> {
   return rpc<TrainSnapshot>("fn_train_snapshot");
+}
+
+// Nendang edge function train-tick langsung (feedback instan saat toggle ON;
+// cron pg_cron tetap menjalankan tick tiap 10 dtk walau browser ditutup).
+// Bearer = publishable key (edge function dideploy dengan Verify JWT aktif).
+export async function engineKick(): Promise<void> {
+  try {
+    await fetch(`${SUPABASE_URL}/functions/v1/train-tick`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+  } catch {
+    // koneksi gagal — cron server tetap jalan; abaikan
+  }
 }

@@ -18,6 +18,7 @@ import {
   trainLogs,
   trainToggle,
   trainReset,
+  engineKick,
   SupabaseNotReadyError,
   type TrainStatus,
   type TrainLogEntry,
@@ -115,6 +116,9 @@ export function TrainingProvider({ children }: { children: React.ReactNode }) {
       await trainToggle(true);
       setRunning(true);
       setReady(true);
+      // nendang edge function langsung — tick pertama jalan seketika,
+      // tanpa nunggu cron 10 dtk (cron tetap lanjut di background server)
+      void engineKick();
     } catch {
       /* error ditangani lewat polling berikutnya */
     }
@@ -137,6 +141,8 @@ export function TrainingProvider({ children }: { children: React.ReactNode }) {
       setLossHistory([]);
       setStats(null);
       lastLogId.current = 0;
+      // kalau running, tick berikutnya inisialisasi ulang bobot seketika
+      void engineKick();
     } catch {
       /* error ditangkap lewat polling berikutnya */
     }
